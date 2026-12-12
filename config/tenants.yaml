@@ -15,7 +15,8 @@ tenants:
   study-a:
     repo: study-a-dropout-model                 # GitHub repository in github_org
     model_package_group: study-a-dropout-risk
-    feature_data_uri: s3://your-datalake-curated/study-a/dropout-features/
+    feature_data_uri: s3://your-datalake-curated/study-a/dropout-features/   # training input in dev
+    raw_data_uri: s3://your-datalake-raw/study-a/devices/                    # feature pipeline input in uat and prod
     release_reviewers: [study-a-release]       # GitHub team slugs that approve production
     oncall_emails: [study-a-oncall@example.com]
     instance_type: ml.m5.large
@@ -27,6 +28,7 @@ tenants:
     repo: study-b-dropout-model
     model_package_group: study-b-dropout-risk
     feature_data_uri: s3://your-datalake-curated/study-b/dropout-features/
+    raw_data_uri: s3://your-datalake-raw/study-b/devices/
     release_reviewers: [study-b-release]
     oncall_emails: [study-b-oncall@example.com]
     environments: [dev, uat]                    # not in production yet

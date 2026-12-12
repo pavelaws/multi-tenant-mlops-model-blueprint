@@ -1,0 +1,13 @@
+# Scheduled workloads released by git tag (release.yml). Each becomes a SageMaker pipeline named
+# "<tenant>-<name>" and an EventBridge Scheduler schedule that starts it.
+# A single processing job is a one-step pipeline: it gets the same release, schedule and audit trail.
+
+features:
+  description: Daily dropout features from raw wearable and app data
+  schedule: cron(0 2 * * ? *)        # 02:00 UTC
+  instance_type: ml.m5.xlarge
+
+sensor-qc:
+  description: Wear-time and sync-gap quality report per participant
+  schedule: cron(0 6 ? * MON *)      # Mondays 06:00 UTC
+  instance_type: ml.m5.large

@@ -1,6 +1,7 @@
 # SageMaker Python SDK v2. Version 3 changes the model-building interfaces used in pipelines/.
 sagemaker>=2.230,<3
 boto3>=1.34
+PyYAML>=6.0
 aws-cdk-lib>=2.170.0,<3
 constructs>=10.0.0,<11
 pytest>=8.0

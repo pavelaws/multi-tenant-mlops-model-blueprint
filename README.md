@@ -1,14 +1,28 @@
-# Clinical MLOps model promotion
+# Multi-tenant MLOps blueprint
 
-A blueprint for **governed, multi-tenant model promotion for clinical ML on AWS**. Study teams build models in a development account, a named person approves each version in a central Model Registry, and GitHub Actions promotes the approved version through UAT to production. No team can build, approve, deploy or read another team's models.
+A blueprint for **governed, multi-tenant promotion of clinical ML workloads on AWS**. It covers three kinds of workload that study teams build and run.
 
-It accompanies the article [Governed Multi-Tenant Model Promotion for Clinical ML on AWS](https://www.pavel.se/) and follows on from [Study-Isolated Clinical Analytics with Amazon SageMaker Studio](https://www.pavel.se/study-isolated-analytics-workbench-sagemaker-studio/).
+| Workload | Promoted unit | Approval | Runs in UAT and prod as |
+| --- | --- | --- | --- |
+| Models | Model package version in the central Model Registry | Tenant approver in the registry, then release reviewer in GitHub | SageMaker endpoint (blue/green, auto scaling, Model Monitor) |
+| Feature pipelines | GitHub release (tag), with its pipeline definition and code | Release reviewer in GitHub | SageMaker pipeline started by EventBridge Scheduler |
+| Processing jobs | GitHub release (tag), as a one-step pipeline | Release reviewer in GitHub | SageMaker pipeline started by EventBridge Scheduler |
 
-> **Status.** Illustrative and simplified, not production-ready. The platform stacks synthesize and pass their isolation tests, but the blueprint has not been deployed end to end. All account IDs, names and values are placeholders. Review every policy against your own security and quality requirements before use.
+All three share one promotion path (GitHub Actions through OIDC roles, UAT before production, a required reviewer for production) and one isolation model. No team can build, approve, deploy, schedule or read another team's workloads.
+
+It accompanies the article [Governed Multi-Tenant Promotion of Clinical ML Workloads on AWS](https://www.pavel.se/) and follows on from [Study-Isolated Clinical Analytics with Amazon SageMaker Studio](https://www.pavel.se/study-isolated-analytics-workbench-sagemaker-studio/).
+
+> **Status.** Illustrative and simplified, not production-ready. The platform stacks synthesize and pass their isolation tests, and the tenant stacks synthesize, but the blueprint has not been deployed end to end. All account IDs, names and values are placeholders. Review every policy against your own security and quality requirements before use.
 
 ## The running example
 
-A **participant dropout risk** model for decentralized clinical trials. Wearables and the study app report wear time, sync gaps and missed questionnaires, and the model scores each participant's risk of leaving the study so site coordinators can reach out early. It supports trial operations and does not diagnose or treat anyone. If your model informs clinical decisions, treat it as potential software as a medical device, which needs controls this blueprint doesn't provide.
+Decentralized clinical trials, where wearables and the study app report wear time, sync gaps and missed questionnaires.
+
+- **Feature pipeline.** Builds daily dropout features per participant from raw device and app events.
+- **Processing job.** A weekly sensor quality report that flags participants whose devices aren't producing usable data.
+- **Model.** Scores each participant's risk of leaving the study, so site coordinators can reach out early.
+
+These support trial operations and don't diagnose or treat anyone. If your model informs clinical decisions, treat it as potential software as a medical device, which needs controls this blueprint doesn't provide.
 
 ## Architecture
 
@@ -17,42 +31,55 @@ Open [`docs/architecture.drawio`](docs/architecture.drawio) in [draw.io](https:/
 | Account | Owns |
 | --- | --- |
 | Shared services | Model Registry (one model package group per tenant), artifact bucket and KMS key per tenant, approval rules |
-| Development | SageMaker Pipelines, per-tenant pipeline roles and working buckets |
-| UAT and production | Endpoints, Model Monitor, per-tenant deploy, CloudFormation execution and model roles |
-| GitHub | One model repository per tenant, Actions workflows, environments with reviewers |
+| Development | SageMaker Pipelines for training, per-tenant pipeline roles and working buckets |
+| UAT and production | Endpoints, Model Monitor, scheduled pipelines, per-tenant deploy, CloudFormation execution, model, workload and scheduler roles |
+| GitHub | One repository per tenant, Actions workflows, environments with reviewers |
 
 The management, log archive and data lake accounts and SageMaker Studio are assumed to exist (see the article).
 
-### How a model moves
+### How models move
 
-1. A data scientist merges code into the tenant repository. `build.yml` assumes the tenant's dev role through OIDC and starts the SageMaker pipeline.
-2. The pipeline preprocesses (split by participant), computes a data quality baseline, trains, evaluates and, if AUC clears the threshold, registers the version in the shared registry as `PendingManualApproval`. The version carries the git SHA, pipeline execution and training data as metadata.
+1. A merge to `main` runs `build.yml`, which assumes the tenant's dev role through OIDC and starts the training pipeline.
+2. The pipeline preprocesses (split by participant), computes a data quality baseline, trains, evaluates and, if AUC clears the threshold, registers the version in the shared registry as `PendingManualApproval`, with the git SHA, pipeline execution and training data as metadata.
 3. A tenant approver approves the version (`UpdateModelPackage`, logged by CloudTrail).
-4. An EventBridge rule for that tenant's group calls the GitHub API (repository dispatch `model-approved`) through an API destination.
-5. `deploy.yml` deploys to UAT, runs contract and latency tests, waits for a required reviewer on `<tenant>-prod`, then deploys to production and sets up Model Monitor.
-6. A drift alarm emails the team and opens a GitHub issue (`drift.yml`). Retraining is a human decision, and a retrained version goes through the same approvals.
+4. An EventBridge rule for that tenant calls the GitHub API (repository dispatch `model-approved`).
+5. `deploy.yml` deploys to UAT, tests contract and latency, waits for a release reviewer, deploys to production and sets up Model Monitor.
+
+### How feature pipelines and processing jobs move
+
+1. The team publishes a GitHub release (tag `v1.2.3`).
+2. `release.yml` builds each workload's pipeline definition from the tagged code, uploads the scripts to `releases/<tag>/` in the tenant's workload bucket, and deploys the `<tenant>-workloads` stack (pipeline and schedule per workload) to UAT.
+3. It smoke-runs every released pipeline once in UAT.
+4. After a release reviewer approves, the same tag goes to production.
+
+A single processing job is deployed as a one-step pipeline, so it gets the same release, schedule and audit trail as a feature pipeline.
+
+### Drift
+
+A drift alarm emails the team and opens a GitHub issue (`drift.yml`). Retraining is a human decision, and a retrained version goes through the same approvals.
 
 ## Repository layout
 
 ```
-config/tenants.yaml            Source of truth: accounts, tenants, environments, scaling
+config/tenants.yaml            Source of truth: accounts, tenants, data locations, environments, scaling
 infra/                         Platform CDK app (one stack per account)
-  app.py
   mlops_platform/
     config.py                  Loads the map, derives every resource name
     github.py                  OIDC provider, tenant-scoped GitHub roles, dispatch destinations
     shared_services.py         Registry groups and policies, keys, buckets, approval rules, approver policies
-    development.py             Pipeline roles, working buckets, build roles
-    stage.py                   UAT and prod: deploy, CloudFormation execution and model roles, drift path
+    development.py             Training pipeline roles, working buckets, build roles
+    stage.py                   UAT and prod roles, buckets and the drift path
   tests/test_isolation.py      Synth-time isolation checks
 scripts/sync_github.py         Creates GitHub environments, reviewers and variables from the map
 tenant-template/               Copy into each tenant repository
-  .github/workflows/           build.yml, deploy.yml, drift.yml
-  pipelines/                   SageMaker pipeline (SDK v2) and processing scripts
+  .github/workflows/           build.yml, deploy.yml, release.yml, drift.yml
+  pipelines/                   Training pipeline (SDK v2) and its scripts
   endpoint/app.py              Endpoint stack (blue/green, rollback alarms, auto scaling, data capture)
   monitoring/schedule.py       Model Monitor schedule and drift alarms from the version's baseline
-  tests/uat/                   Contract and latency tests
-  deploy.sh                    cdk synth + aws cloudformation deploy --role-arn
+  workloads/                   Feature pipeline, sensor QC job, schedules, stack and smoke run
+  tests/uat/                   Endpoint contract and latency tests
+  deploy.sh                    Model release (cdk synth + aws cloudformation deploy --role-arn)
+  deploy_workloads.sh          Workload release, same mechanism
 docs/architecture.drawio
 ```
 
@@ -61,12 +88,12 @@ docs/architecture.drawio
 | Boundary | Mechanism |
 | --- | --- |
 | GitHub to AWS | Each role trusts `repo:<org>/<tenant repo>:environment:<tenant>-<env>` only. No stored keys. |
-| Deploying | The GitHub role can only run CloudFormation on stacks named `<tenant>-*` and pass its tenant's execution role. The execution role can only create SageMaker resources named `<tenant>-*`. |
-| Approving | A customer managed policy per tenant (`<tenant>-model-approver`) allows `UpdateModelPackage` on that tenant's group only. Attach it to the tenant's IAM Identity Center permission set. |
-| Model artifacts | One bucket and one KMS key per tenant, readable only by that tenant's roles. |
-| Registry | The group policy lets the tenant's dev pipeline role register and the UAT and prod accounts read. Identity policies in those accounts pick the tenant. |
+| Deploying | The GitHub role can only run CloudFormation on stacks named `<tenant>-*` and pass its tenant's execution role. The execution role can only create models, endpoints, pipelines and schedules named `<tenant>-*`, and only pass its tenant's model, workload and scheduler roles. |
+| Scheduling | The tenant's scheduler role can only start pipelines named `<tenant>-*`. |
+| Approving models | A customer managed policy per tenant (`<tenant>-model-approver`) allows `UpdateModelPackage` on that tenant's group only. Attach it to the tenant's IAM Identity Center permission set. |
+| Data | One artifact bucket and KMS key per tenant in shared services, and per-tenant capture and workload buckets in each stage, readable only by that tenant's roles. |
 
-`infra/tests/test_isolation.py` checks the first two rows and the tenant inventory on every pull request. Add a runtime negative test (a test identity for tenant A trying to approve, deploy and read tenant B's resources) to every release record.
+`infra/tests/test_isolation.py` checks the first three rows and the tenant inventory on every pull request. Add a runtime negative test (a test identity for tenant A trying to approve, deploy, schedule and read tenant B's resources) to every release record.
 
 ## Getting started
 
@@ -92,9 +119,9 @@ Order matters. The shared services key, bucket and registry policies name roles 
 cd infra
 pip install -r requirements.txt
 pytest -q tests
-npx aws-cdk@2 deploy Mlops-dev   --profile dev
-npx aws-cdk@2 deploy Mlops-uat   --profile uat
-npx aws-cdk@2 deploy Mlops-prod  --profile prod
+npx aws-cdk@2 deploy Mlops-dev    --profile dev
+npx aws-cdk@2 deploy Mlops-uat    --profile uat
+npx aws-cdk@2 deploy Mlops-prod   --profile prod
 npx aws-cdk@2 deploy Mlops-shared --profile shared
 ```
 
@@ -108,11 +135,11 @@ python scripts/sync_github.py --dry-run
 python scripts/sync_github.py
 ```
 
-Then copy `tenant-template/` into each tenant repository. The workflows read everything else from the environment variables the script set.
+Then copy `tenant-template/` into each tenant repository and protect `v*` tags with a repository ruleset, so only release managers can create them.
 
 ### 5. Grant the data and the approvers
 
-- The data lake team grants each tenant's pipeline role (`<tenant>-pipeline` in dev) read access to `feature_data_uri`.
+- The data lake team grants each tenant's pipeline role (`<tenant>-pipeline` in dev) read access to `feature_data_uri`, and each tenant's workload role (`<tenant>-workload` in uat and prod) read access to `raw_data_uri`.
 - Attach `<tenant>-model-approver` (shared services) to the tenant's IAM Identity Center permission set, and keep model authors out of it.
 
 ## Onboarding a tenant
@@ -122,12 +149,13 @@ One pull request that adds the tenant to `config/tenants.yaml`, then the deploy 
 ## Known gaps
 
 - **Not deployed end to end.** Treat the code as a starting point and test each step in a sandbox.
-- **Separation of duties.** IAM can't check that the approver isn't the commit author. If your quality system requires it, compare the approver in CloudTrail with the commit author in the deploy workflow.
-- **Nightly batch scoring** (EventBridge Scheduler and batch transform per tenant) is described in the article but not included.
-- **Custom images.** The pipeline uses the built-in XGBoost container. For custom images, add an ECR repository per tenant in shared services with a repository policy for that tenant's model roles.
-- **Capture buckets** use S3 managed encryption. Switch to a customer managed key per tenant if your data classification requires it.
-- **Pipeline job permissions** in dev use `Resource: "*"`, because SageMaker Pipelines generates job names that can't carry a tenant prefix. Data isolation in dev rests on S3 and KMS.
-- **SageMaker Python SDK v2.** Version 3 changes the model-building interfaces used in `pipelines/`.
+- **Separation of duties.** IAM can't check that the approver isn't the author. If your quality system requires it, compare the approver in CloudTrail (models) or GitHub (releases) with the commit author in the workflow.
+- **Feature Store.** The feature pipeline writes Parquet to the tenant's workload bucket. Ingesting into a per-tenant feature group is a natural next step.
+- **Nightly batch scoring** is not included. It fits the workload path as a scheduled pipeline with a transform step on the approved model.
+- **Image pinning.** Workloads use the SageMaker scikit-learn image pinned by framework version. For custom images, pin by digest and add an ECR repository per tenant in shared services.
+- **Capture and workload buckets** use S3 managed encryption. Switch to a customer managed key per tenant if your data classification requires it.
+- **Pipeline job permissions** use `Resource: "*"` for processing and training jobs, because SageMaker Pipelines generates job names that can't carry a tenant prefix. Isolation for those jobs rests on the roles they run as, and on S3 and KMS.
+- **SageMaker Python SDK v2.** Version 3 changes the interfaces used in `pipelines/` and `workloads/`.
 
 ## License
 

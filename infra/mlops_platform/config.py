@@ -22,6 +22,7 @@ class Tenant:
     repo: str                      # owner/name
     model_package_group: str
     feature_data_uri: str
+    raw_data_uri: str
     release_reviewers: list[str]
     oncall_emails: list[str]
     instance_type: str = "ml.m5.large"
@@ -66,6 +67,7 @@ def load(path: str | Path) -> PlatformConfig:
             repo=f"{org}/{t['repo']}",
             model_package_group=t["model_package_group"],
             feature_data_uri=t["feature_data_uri"],
+            raw_data_uri=t["raw_data_uri"],
             release_reviewers=t.get("release_reviewers", []),
             oncall_emails=t.get("oncall_emails", []),
             instance_type=t.get("instance_type", "ml.m5.large"),
@@ -103,6 +105,16 @@ class Names:
         return f"{tid}-model"
 
     @staticmethod
+    def workload_role(tid: str) -> str:
+        """Role that scheduled SageMaker pipelines (features, processing jobs) run as in uat and prod."""
+        return f"{tid}-workload"
+
+    @staticmethod
+    def scheduler_role(tid: str) -> str:
+        """Role EventBridge Scheduler uses to start the tenant's pipelines."""
+        return f"{tid}-scheduler"
+
+    @staticmethod
     def approver_policy(tid: str) -> str:
         return f"{tid}-model-approver"
 
@@ -118,6 +130,9 @@ class Names:
 
     def capture_bucket(self, tid: str, env: str) -> str:
         return f"{tid}-capture-{env}-{self._acct(env)}-{self.cfg.region}"
+
+    def workload_bucket(self, tid: str, env: str) -> str:
+        return f"{tid}-workload-{env}-{self._acct(env)}-{self.cfg.region}"
 
     @staticmethod
     def key_alias(tid: str) -> str:

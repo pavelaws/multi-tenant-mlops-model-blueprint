@@ -1,0 +1,76 @@
+# Release: publishing a GitHub release (a git tag) promotes the tenant's scheduled workloads
+# (feature pipeline, processing jobs) to UAT, smoke-runs them, then to production after a
+# required reviewer on <tenant>-prod. Models are promoted separately, by approval in the
+# Model Registry (deploy.yml). Protect release tags with a repository ruleset.
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name }}
+
+jobs:
+  uat:
+    runs-on: ubuntu-latest
+    environment: ${{ vars.TENANT_ID }}-uat
+    env:
+      TENANT_ID: ${{ vars.TENANT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      CFN_EXEC_ROLE_ARN: ${{ vars.CFN_EXEC_ROLE_ARN }}
+      WORKLOAD_ROLE_ARN: ${{ vars.WORKLOAD_ROLE_ARN }}
+      SCHEDULER_ROLE_ARN: ${{ vars.SCHEDULER_ROLE_ARN }}
+      WORKLOAD_BUCKET: ${{ vars.WORKLOAD_BUCKET }}
+      RAW_DATA_URI: ${{ vars.RAW_DATA_URI }}
+    steps:
+      - name: Check the tag
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must look like v1.2.3"; exit 1; }'
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.release.tag_name }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: ./deploy_workloads.sh uat
+      - name: Smoke run every released pipeline once
+        run: python workloads/smoke.py
+
+  prod:
+    needs: uat
+    runs-on: ubuntu-latest
+    environment: ${{ vars.TENANT_ID }}-prod   # required reviewers, prevent self-review
+    env:
+      TENANT_ID: ${{ vars.TENANT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      CFN_EXEC_ROLE_ARN: ${{ vars.CFN_EXEC_ROLE_ARN }}
+      WORKLOAD_ROLE_ARN: ${{ vars.WORKLOAD_ROLE_ARN }}
+      SCHEDULER_ROLE_ARN: ${{ vars.SCHEDULER_ROLE_ARN }}
+      WORKLOAD_BUCKET: ${{ vars.WORKLOAD_BUCKET }}
+      RAW_DATA_URI: ${{ vars.RAW_DATA_URI }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.release.tag_name }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: ./deploy_workloads.sh prod

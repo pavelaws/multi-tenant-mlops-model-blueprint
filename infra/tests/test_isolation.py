@@ -64,13 +64,17 @@ def test_tenants_not_in_prod_get_nothing_there():
             assert not any(n.startswith(f"{tenant.id}-") for n in names)
 
 
+TENANT_SCOPED_SIDS = {"TenantSageMakerResources", "TenantPipelines", "TenantSchedules", "StartOwnPipelines",
+                      "SmokeRunOwnPipelines"}
+
+
 @pytest.mark.parametrize("env", ["uat", "prod"])
-def test_cfn_exec_roles_only_touch_their_own_sagemaker_resources(env):
+def test_stage_roles_only_touch_their_own_tenant_resources(env):
     policies = TEMPLATES[env].find_resources("AWS::IAM::Policy")
     for tenant in CFG.tenants_in(env):
         for policy in policies.values():
             for stmt in policy["Properties"]["PolicyDocument"]["Statement"]:
-                if stmt.get("Sid") != "TenantSageMakerResources":
+                if stmt.get("Sid") not in TENANT_SCOPED_SIDS:
                     continue
                 resources = stmt["Resource"] if isinstance(stmt["Resource"], list) else [stmt["Resource"]]
                 if any(f"/{tenant.id}-" in str(r) for r in resources):

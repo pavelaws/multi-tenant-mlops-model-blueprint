@@ -26,7 +26,7 @@ These support trial operations and don't diagnose or treat anyone. If your model
 
 ## Architecture
 
-Open [`docs/architecture.drawio`](docs/architecture.drawio) in [draw.io](https://app.diagrams.net/).
+Open [`docs/architecture-blog.drawio`](docs/architecture-blog.drawio) (overview) or [`docs/architecture.drawio`](docs/architecture.drawio) (every component) in [draw.io](https://app.diagrams.net/).
 
 | Account | Owns |
 | --- | --- |

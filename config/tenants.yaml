@@ -1,0 +1,32 @@
+# Source of truth for the platform. Every stack and the GitHub sync script read this file.
+# Adding a tenant or promoting one to a new environment is a pull request against this file.
+# All values are placeholders.
+
+region: eu-central-1
+github_org: your-org
+
+accounts:
+  shared: "111111111111"   # Model Registry, artifact buckets, approval rules
+  dev: "222222222222"      # SageMaker Studio and Pipelines
+  uat: "333333333333"
+  prod: "444444444444"
+
+tenants:
+  study-a:
+    repo: study-a-dropout-model                 # GitHub repository in github_org
+    model_package_group: study-a-dropout-risk
+    feature_data_uri: s3://your-datalake-curated/study-a/dropout-features/
+    release_reviewers: [study-a-release]       # GitHub team slugs that approve production
+    oncall_emails: [study-a-oncall@example.com]
+    instance_type: ml.m5.large
+    min_instances: 1
+    max_instances: 6
+    environments: [dev, uat, prod]
+
+  study-b:
+    repo: study-b-dropout-model
+    model_package_group: study-b-dropout-risk
+    feature_data_uri: s3://your-datalake-curated/study-b/dropout-features/
+    release_reviewers: [study-b-release]
+    oncall_emails: [study-b-oncall@example.com]
+    environments: [dev, uat]                    # not in production yet

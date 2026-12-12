@@ -1,0 +1,27 @@
+# Drift: a CloudWatch drift alarm in UAT or production arrives as repository dispatch
+# "drift-detected". This workflow opens an issue; the team decides there whether to retrain
+# (by running the build workflow). Nothing here touches AWS.
+name: drift
+
+on:
+  repository_dispatch:
+    types: [drift-detected]
+
+permissions:
+  issues: write
+
+jobs:
+  open-issue:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ALARM: ${{ github.event.client_payload.alarm }}
+          REASON: ${{ github.event.client_payload.reason }}
+          STAGE: ${{ github.event.client_payload.environment }}
+        run: |
+          gh issue create \
+            --title "Drift detected in ${STAGE}: ${ALARM}" \
+            --body "$(printf 'CloudWatch alarm **%s** went into ALARM in **%s**.\n\n> %s\n\nDecide here whether to retrain. To retrain, run the *build* workflow; the new version will need approval like any other.' "$ALARM" "$STAGE" "$REASON")"

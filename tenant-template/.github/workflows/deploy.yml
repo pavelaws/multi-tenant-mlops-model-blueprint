@@ -1,0 +1,82 @@
+# Deploy: started by EventBridge (repository dispatch "model-approved") when a tenant approver
+# approves a version in the shared Model Registry. UAT first, then production after a required
+# reviewer on the <tenant>-prod environment. Must live on the default branch.
+name: deploy
+
+on:
+  repository_dispatch:
+    types: [model-approved]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  MODEL_PACKAGE_ARN: ${{ github.event.client_payload.model_package_arn }}
+  MODEL_VERSION: ${{ github.event.client_payload.version }}
+
+jobs:
+  uat:
+    runs-on: ubuntu-latest
+    environment: ${{ vars.TENANT_ID }}-uat
+    env:   # environment-level variables, so each job reads its own stage
+      TENANT_ID: ${{ vars.TENANT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      CFN_EXEC_ROLE_ARN: ${{ vars.CFN_EXEC_ROLE_ARN }}
+      MODEL_ROLE_ARN: ${{ vars.MODEL_ROLE_ARN }}
+      CAPTURE_BUCKET: ${{ vars.CAPTURE_BUCKET }}
+      INSTANCE_TYPE: ${{ vars.INSTANCE_TYPE }}
+      MIN_INSTANCES: ${{ vars.MIN_INSTANCES }}
+      MAX_INSTANCES: ${{ vars.MAX_INSTANCES }}
+    steps:
+      - name: Check the payload
+        run: |
+          [[ "$MODEL_PACKAGE_ARN" =~ ^arn:aws:sagemaker:[a-z0-9-]+:[0-9]{12}:model-package/[A-Za-z0-9-]+/[0-9]+$ ]] \
+            || { echo "unexpected model package ARN"; exit 1; }
+          [[ "$MODEL_VERSION" =~ ^[0-9]+$ ]] || { echo "unexpected version"; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: ./deploy.sh uat
+      - run: pytest -q tests/uat
+
+  prod:
+    needs: uat
+    runs-on: ubuntu-latest
+    environment: ${{ vars.TENANT_ID }}-prod   # required reviewers, prevent self-review
+    env:
+      TENANT_ID: ${{ vars.TENANT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      CFN_EXEC_ROLE_ARN: ${{ vars.CFN_EXEC_ROLE_ARN }}
+      MODEL_ROLE_ARN: ${{ vars.MODEL_ROLE_ARN }}
+      CAPTURE_BUCKET: ${{ vars.CAPTURE_BUCKET }}
+      INSTANCE_TYPE: ${{ vars.INSTANCE_TYPE }}
+      MIN_INSTANCES: ${{ vars.MIN_INSTANCES }}
+      MAX_INSTANCES: ${{ vars.MAX_INSTANCES }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: ./deploy.sh prod
+      - name: Model Monitor schedule and drift alarms
+        env:
+          DRIFT_FEATURES: ${{ vars.DRIFT_FEATURES }}
+        run: python monitoring/schedule.py

@@ -1,0 +1,42 @@
+# Build: a merge to main creates or updates the tenant's SageMaker pipeline in the development
+# account and starts it. The result is a model version pending approval, never a deployment.
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths: ["pipelines/**", "requirements.txt"]
+  workflow_dispatch:     # retraining after a drift issue starts here, by hand
+
+permissions:
+  id-token: write        # request the GitHub OIDC token
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    environment: ${{ vars.TENANT_ID }}-dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Start pipeline
+        working-directory: pipelines
+        env:
+          TENANT_ID: ${{ vars.TENANT_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          PIPELINE_ROLE_ARN: ${{ vars.PIPELINE_ROLE_ARN }}
+          DEV_BUCKET: ${{ vars.DEV_BUCKET }}
+          ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+          MODEL_PACKAGE_GROUP_ARN: ${{ vars.MODEL_PACKAGE_GROUP_ARN }}
+          FEATURE_DATA_URI: ${{ vars.FEATURE_DATA_URI }}
+        run: python run_pipeline.py --git-sha "$GITHUB_SHA"
